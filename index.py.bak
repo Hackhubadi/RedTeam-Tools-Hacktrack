@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+# Instagram Reset API - With Cookie Rotation
+import os
+import time
+import random
+import requests
+from datetime import datetime
+from flask import Flask, request, jsonify
+import threading
+
+app = Flask(__name__)
+
+# Cookie pool for rotation (multiple accounts)
+COOKIES_POOL = [
+    {
+        'ig_did': '9D3982F7-6569-4E0F-950D-3BC57B9709E9',
+        'datr': 'pqeAZV7q6BoYV3mpcA4N3L-7',
+        'mid': 'ZYCn1gAEAAGDrF4et8arw4P5uNy3',
+        'ig_nrcb': '1',
+        'ps_n': '0',
+        'ps_l': '0',
+        'igd_ls': '%7B%22c%22%3A%7B%221%22%3A%22HCwAABbCARaEr82eCBMFFpqQsNrkxDEA%22%2C%222%22%3A%22GSwVQBxMAAAWARb4_KjbDBYAABV-HEwAABYAFvj8qNsMFgAAFigA%22%7D%2C%22d%22%3A%221b4cb7dc-0713-4fb7-9d60-c8006aabea28%22%2C%22s%22%3A%220%22%2C%22u%22%3A%223cgaom%22%7D',
+        'dpr': '0.9004614353179932',
+        'ds_user_id': '25768486353',
+        'csrftoken': 'fV2UG7qYBFWdQdJxtOAuGCWbjuSNfNdL',
+        'sessionid': '25768486353%3AwMc7P2nNBzMj6O%3A28%3AAYdEkEp-3Rqiz8okgQstt9EvhZ6zh5L3knAfFSyc4A',
+        'shbid': '"14491\\05425768486353\\0541738414919:01f7e6c989595f5c45eb443758cb31f24ae26bac92421b09c4bdbcc336ad77ff4fcc44c9"',
+        'shbts': '"1706878919\\05425768486353\\0541738414919:01f71b1d7d450bd2eea4a3228cd4788dfabcf91196ea3b29b061d830435d42eaa2e8bc48"',
+        'rur': '"RVA\\05425768486353\\0541738414922:01f71e75ce04342a3c6c5a20bad5dab3f7095bb5f8a4656bc930952adc96c36118185030"',
+    },
+    {
+        'ig_did': 'C5E6A8F2-1B4C-4D9E-A7F3-8G5H6I7J8K9L',
+        'datr': 'abc123DEF456ghi789',
+        'mid': 'XYZ123ABC456DEF789',
+        'csrftoken': 'ABCdef123GHI456jkl789',
+        'sessionid': '123456789%3AabcdEFGH%3A28%3AAbcDefGhIjKlMnOpQrStUvWxYz',
+        'ds_user_id': '987654321',
+        'shbid': '"12345\\054987654321\\0541738414919:01f7e6c989595f5c45eb443758cb31f24ae26bac92421b09c4bdbcc336ad77ff4fcc44c9"',
+        'shbts': '"1706878919\\054987654321\\0541738414919:01f71b1d7d450bd2eea4a3228cd4788dfabcf91196ea3b29b061d830435d42eaa2e8bc48"',
+    },
+    {
+        'ig_did': 'A1B2C3D4-E5F6-7G8H-9I0J-K1L2M3N4O5P6',
+        'datr': 'xyz789abc456def123',
+        'mid': 'LMN789OPQ012RST345',
+        'csrftoken': 'MNOpqr789STU012vwx345',
+        'sessionid': '555555555%3AxyzABCdef%3A28%3AMnOpQrStUvWxYzAbCdEfGhIjKl',
+        'ds_user_id': '555555555',
+        'shbid': '"67890\\054555555555\\0541738414919:01f7e6c989595f5c45eb443758cb31f24ae26bac92421b09c4bdbcc336ad77ff4fcc44c9"',
+        'shbts': '"1706878919\\054555555555\\0541738414919:01f71b1d7d450bd2eea4a3228cd4788dfabcf91196ea3b29b061d830435d42eaa2e8bc48"',
+    }
+]
+
+# Request counter and lock for thread safety
+request_counter = 0
+counter_lock = threading.Lock()
+
+def get_random_cookies():
+    """Get random cookies from pool"""
+    return random.choice(COOKIES_POOL)
+
+def get_instagram_headers(csrf_token):
+    """Get Instagram headers with random user agent"""
+    user_agents = [
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+    ]
+    
+    return {
+        'authority': 'www.instagram.com',
+        'accept': '*/*',
+        'accept-language': 'en-US,en;q=0.9',
+        'content-type': 'application/x-www-form-urlencoded',
+        'origin': 'https://www.instagram.com',
+        'referer': 'https://www.instagram.com/accounts/password/reset/?source=fxcal',
+        'sec-fetch-dest': 'empty',
+        'sec-fetch-mode': 'cors',
+        'sec-fetch-site': 'same-origin',
+        'user-agent': random.choice(user_agents),
+        'x-asbd-id': '129477',
+        'x-csrftoken': csrf_token,
+        'x-ig-app-id': '936619743392459',
+        'x-ig-www-claim': 'hmac.AR1aCtf9prH79RE4XVvBZMRwefad1kkx9-t_9I3FhxDlCC03',
+        'x-instagram-ajax': str(random.randint(1000000000, 9999999999)),
+        'x-requested-with': 'XMLHttpRequest',
+    }
+
+def send_instagram_reset(identifier):
+    """Send Instagram password reset with retry logic"""
+    global request_counter
+    
+    # Rate limiting - wait if too many requests
+    with counter_lock:
+        request_counter += 1
+        current_count = request_counter
+    
+    # Add small delay to avoid rate limiting
+    if current_count % 3 == 0:
+        time.sleep(1)
+    
+    max_retries = 2
+    for attempt in range(max_retries):
+        try:
+            # Get fresh cookies for each attempt
+            cookies = get_random_cookies()
+            csrf_token = cookies.get('csrftoken', 'fV2UG7qYBFWdQdJxtOAuGCWbjuSNfNdL')
+            
+            # Prepare data
+            data = {
+                'email_or_username': identifier,
+                'flow': 'fxcal',
+            }
+            
+            # Make request with timeout
+            response = requests.post(
+                'https://www.instagram.com/api/v1/web/accounts/account_recovery_send_ajax/',
+                cookies=cookies,
+                headers=get_instagram_headers(csrf_token),
+                data=data,
+                timeout=10
+            )
+            
+            # Check if rate limited
+            if response.status_code == 429 or "rate limit" in response.text.lower():
+                if attempt < max_retries - 1:
+                    time.sleep(3)  # Wait longer if rate limited
+                    continue
+            
+            return response
+            
+        except requests.exceptions.Timeout:
+            if attempt < max_retries - 1:
+                time.sleep(2)
+                continue
+        except Exception as e:
+            print(f"Request error (attempt {attempt+1}): {e}")
+            if attempt < max_retries - 1:
+                time.sleep(1)
+                continue
+    
+    return None
+
+def process_request(identifier):
+    """Process the reset request"""
+    is_email = '@' in identifier
+    current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    
+    # Validate identifier
+    if not identifier or len(identifier.strip()) < 3:
+        return {
+            "developer": "@nexuxmanager //@HYPERXLEAKER ",
+            "status": "error",
+            "email": identifier if is_email else "N/A",
+            "username": identifier if not is_email else "N/A",
+            "time": current_time,
+            "reset_sent": False,
+            "target_email": "N/A",
+            "message": "Invalid identifier (too short or empty)"
+        }
+    
+    # Send reset request
+    response = send_instagram_reset(identifier)
+    
+    # Prepare base response
+    result = {
+        "developer": "@nexuxmanager //@HYPERXLEAKER ",
+        "status": "failed",
+        "email": identifier if is_email else "N/A",
+        "username": identifier if not is_email else "N/A",
+        "time": current_time,
+        "reset_sent": False,
+        "target_email": "N/A",
+        "instagram_response": None
+    }
+    
+    if response:
+        # Store response info
+        result["instagram_response"] = {
+            "status_code": response.status_code,
+        }
+        
+        if response.status_code == 200:
+            try:
+                json_data = response.json()
+                result["instagram_response"]["json_response"] = json_data
+                
+                if json_data.get('status') == 'ok':
+                    result["status"] = "success"
+                    result["reset_sent"] = True
+                    result["target_email"] = json_data.get('obfuscated_email', identifier if is_email else 'hidden')
+                    result["message"] = json_data.get('message', 'Password reset email sent')
+                else:
+                    error_msg = json_data.get('message', 'Reset failed')
+                    result["message"] = error_msg
+                    
+                    # Check specific errors
+                    if 'try again later' in error_msg.lower():
+                        result["message"] = "Instagram rate limit - try again in few minutes"
+                    elif 'account' in error_msg.lower() and 'not found' in error_msg.lower():
+                        result["message"] = "Instagram account not found"
+                    
+            except ValueError:
+                # Not JSON, check text
+                text_lower = response.text.lower()
+                if 'ok' in text_lower or 'success' in text_lower or 'email' in text_lower:
+                    result["status"] = "success"
+                    result["reset_sent"] = True
+                    result["message"] = "Password reset request submitted successfully"
+                elif 'rate limit' in text_lower:
+                    result["message"] = "Instagram rate limit - try again later"
+                else:
+                    result["message"] = "Received non-JSON response from Instagram"
+        elif response.status_code == 429:
+            result["message"] = "Instagram rate limit - too many requests"
+        elif response.status_code == 404:
+            result["message"] = "Instagram API endpoint not found"
+        elif response.status_code == 403:
+            result["message"] = "Instagram blocked the request (session expired)"
+        else:
+            result["message"] = f"Instagram returned status {response.status_code}"
+    else:
+        result["message"] = "Failed to connect to Instagram server"
+    
+    return result
+
+# ===== API ENDPOINTS =====
+
+@app.route('/', methods=['GET'])
+def home():
+    return jsonify({
+        "message": "Instagram Reset API by Krsxh",
+        "developer": "@nexuxmanager //@HYPERXLEAKER "
+        "version": "2.1",
+        "status": "ACTIVE",
+        "endpoints": {
+            "/reset": "Reset Instagram account (GET/POST)",
+            "/send": "Alternative endpoint (GET/POST)",
+            "/api": "Legacy endpoint"
+        },
+        "usage": {
+            "by_email": "/reset?email=user@example.com",
+            "by_username": "/reset?username=instagram_user",
+            "by_reset": "/send?reset=email_or_username"
+        },
+        "note": "Uses rotating sessions to avoid rate limits"
+    })
+
+@app.route('/reset', methods=['GET', 'POST'])
+def reset():
+    """Main reset endpoint"""
+    identifier = None
+    
+    # Handle GET request
+    if request.method == 'GET':
+        email = request.args.get('email')
+        username = request.args.get('username')
+        
+        if email:
+            identifier = email
+        elif username:
+            identifier = username
+    
+    # Handle POST request
+    elif request.method == 'POST':
+        # Check content type
+        if request.is_json:
+            data = request.get_json()
+            identifier = data.get('email') or data.get('username') or data.get('reset')
+        else:
+            identifier = request.form.get('email') or request.form.get('username') or request.form.get('reset')
+    
+    # Validate input
+    if not identifier:
+        return jsonify({
+            "developer": "@nexuxmanager //@HYPERXLEAKER ", 
+            "status": "error",
+            "message": "Missing identifier",
+            "usage": {
+                "GET": "/reset?email=user@example.com OR /reset?username=instagram",
+                "POST": 'JSON: {"email": "value"} OR {"username": "value"}'
+            }
+        }), 400
+    
+    # Process request
+    result = process_request(identifier)
+    
+    return jsonify(result)
+
+@app.route('/send', methods=['GET', 'POST'])
+def send():
+    """Alternative endpoint with 'reset' parameter"""
+    identifier = None
+    
+    # Handle GET request
+    if request.method == 'GET':
+        identifier = request.args.get('reset')
+    
+    # Handle POST request
+    elif request.method == 'POST':
+        if request.is_json:
+            data = request.get_json()
+            identifier = data.get('reset')
+        else:
+            identifier = request.form.get('reset')
+    
+    # Validate input
+    if not identifier:
+        return jsonify({
+            "developer": "@nexuxmanager //@HYPERXLEAKER ",
+            "status": "error",
+            "message": "Missing 'reset' parameter",
+            "usage": "/send?reset=email_or_username"
+        }), 400
+    
+    # Process request
+    result = process_request(identifier)
+    
+    return jsonify(result)
+
+@app.route('/api', methods=['GET', 'POST'])
+def api():
+    """Legacy endpoint (from your provided code)"""
+    identifier = None
+    
+    # Handle GET request
+    if request.method == 'GET':
+        identifier = request.args.get('username')
+        if not identifier:
+            return jsonify({
+                "error": "Please provide a username using ?username=...",
+                "developer": "@nexuxmanager //@HYPERXLEAKER "
+            }), 400
+    
+    # Handle POST request
+    elif request.method == 'POST':
+        if request.is_json:
+            data = request.get_json()
+            identifier = data.get('username')
+        else:
+            identifier = request.form.get('username')
+        
+        if not identifier:
+            return jsonify({
+                "error": "Please provide username parameter",
+                "developer": "Krsxh // KrsxhNvrDie"
+            }), 400
+    
+    # Process request
+    result = process_request(identifier)
+    
+    return jsonify(result)
+
+# Error handlers
+@app.errorhandler(404)
+def not_found(e):
+    return jsonify({
+        "developer": "@nexuxmanager //@HYPERXLEAKER ",
+        "status": "error",
+        "message": "Endpoint not found"
+    }), 404
+
+@app.errorhandler(500)
+def server_error(e):
+    return jsonify({
+        "developer": "@nexuxmanager //@HYPERXLEAKER ",
+        "status": "error",
+        "message": "Internal server error"
+    }), 500
+
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=False)
